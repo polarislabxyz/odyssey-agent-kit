@@ -1,8 +1,7 @@
 {
-  "id": "odyssey-agent-kit",
+  "id": "odyssey",
   "name": "Odyssey Agent Kit",
-  "version": "0.1.0",
-  "description": "Solana crypto tools for Odyssey spending sessions",
+  "description": "Solana crypto tools for spending sessions",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
