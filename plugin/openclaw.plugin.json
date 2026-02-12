@@ -1,0 +1,9 @@
+{
+  "name": "odyssey-agent-kit",
+  "version": "0.1.0",
+  "description": "Solana crypto tools for Odyssey spending sessions",
+  "main": "dist/index.js",
+  "openclaw": {
+    "minVersion": "0.10.0"
+  }
+}

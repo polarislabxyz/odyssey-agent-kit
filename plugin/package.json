@@ -1,0 +1,18 @@
+{
+  "name": "odyssey-agent-kit-plugin",
+  "version": "0.1.0",
+  "description": "OpenClaw plugin for Odyssey spending sessions",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.32.0",
+    "@solana/web3.js": "^1.98.0",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0"
+  }
+}
