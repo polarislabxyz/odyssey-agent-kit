@@ -8,204 +8,185 @@ metadata: {"openclaw":{"emoji":"🔑","requires":{"anyBins":["node","bun"]}}}
 
 Secure wallet access through time-limited sessions approved by humans.
 
-## Prerequisites
+## Tools Available
 
-**Option A: Install odyssey-agent-kit plugin** (recommended for OpenClaw)
-```
-Plugin provides: odyssey_keygen, odyssey_sign, odyssey_derive_pda
-No exec required.
-```
-
-**Option B: Use @solana/web3.js via exec**
-```bash
-npm install @solana/web3.js tweetnacl
-```
+If you have the Odyssey plugin loaded, you have these tools:
+- `odyssey_keygen` — Generate Ed25519 keypair
+- `odyssey_sign` — Sign messages
+- `odyssey_derive_pda` — Derive PDAs
+- `odyssey_timestamp` — Get current timestamp
+- `odyssey_api` — Call Odyssey API endpoints
 
 ---
 
-## Crypto Operations
+## Complete Flow
 
-### Generate Session Keypair
+### Step 1: Pairing (One-time)
 
-**With plugin:**
+**Tell your human:** "Message @OdysseyBot on Telegram, type /start, then /pair to get a 6-character code"
+
+```
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/pairing/request",
+  body: {
+    code: "XK7M2P",           // 6-char code from human
+    agentId: "your-agent-id",
+    agentName: "Your Agent Name"
+  }
+})
+→ { requestId: "uuid", status: "pending" }
+```
+
+**Poll until approved:**
+```
+odyssey_api({
+  method: "GET",
+  endpoint: "/api/pairing/{requestId}"
+})
+→ { status: "approved", walletPubkey: "Fxzf..." }
+```
+
+Save the `walletPubkey` — you'll need it for sessions.
+
+---
+
+### Step 2: Request Session
+
+**Generate a session keypair:**
 ```
 odyssey_keygen()
-→ { publicKey: "...", secretKey: "..." }
+→ { publicKey: "68Rs...", secretKey: "base64..." }
 ```
 
-**With exec:**
-```bash
-node -e "
-const { Keypair } = require('@solana/web3.js');
-const kp = Keypair.generate();
-console.log(JSON.stringify({
-  publicKey: kp.publicKey.toBase58(),
-  secretKey: Buffer.from(kp.secretKey).toString('base64')
-}));
-"
+**SAVE BOTH VALUES!** You need `secretKey` for transfers.
+
+**Get timestamp and build proof:**
 ```
+odyssey_timestamp()
+→ { timestamp: 1707750000000 }
 
-**Store both values securely.** You need secretKey for signing.
-
----
-
-### Sign a Message
-
-**With plugin:**
-```
 odyssey_sign({
-  message: "your message",
-  secretKey: "base64-secret-key"
-})
-→ { signature: "base64-sig" }
-```
-
-**With exec:**
-```bash
-node -e "
-const nacl = require('tweetnacl');
-const secretKey = Uint8Array.from(Buffer.from('SECRET_KEY_BASE64', 'base64'));
-const message = Buffer.from('your message');
-const sig = nacl.sign.detached(message, secretKey);
-console.log(Buffer.from(sig).toString('base64'));
-"
-```
-
----
-
-### Build Session Proof
-
-For session requests, sign: `walletPubkey|sessionPubkey|timestamp`
-
-**With plugin:**
-```
-odyssey_sign({
-  message: "WALLET_PUBKEY|SESSION_PUBKEY|1707750000000",
+  message: "WALLET_PUBKEY:SESSION_PUBKEY:TIMESTAMP",  // COLONS, not pipes!
   secretKey: "SESSION_SECRET_BASE64"
 })
+→ { signature: "base64...", message: "..." }
 ```
 
-**With exec:**
-```bash
-node -e "
-const nacl = require('tweetnacl');
-const wallet = 'WALLET_PUBKEY';
-const session = 'SESSION_PUBKEY';
-const timestamp = Date.now();
-const message = wallet + '|' + session + '|' + timestamp;
-const secretKey = Uint8Array.from(Buffer.from('SECRET_KEY_BASE64', 'base64'));
-const sig = nacl.sign.detached(Buffer.from(message), secretKey);
-console.log(JSON.stringify({ message, signature: Buffer.from(sig).toString('base64'), timestamp }));
-"
+**Request session:**
 ```
-
----
-
-### Derive PDAs
-
-**With plugin:**
-```
-odyssey_derive_pda({
-  programId: "EBbWcecTarAWDuQVcxfwLedQv8YiCxJVbFzo48o5fkhi",
-  seeds: ["vault", "WALLET_PUBKEY"]
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/request-session",
+  body: {
+    agentId: "your-agent-id",
+    agentName: "Your Agent",
+    walletPubkey: "Fxzf...",
+    sessionPubkey: "68Rs...",
+    durationSeconds: 600,        // 10 minutes
+    signature: "base64...",
+    timestamp: 1707750000000
+  }
 })
-→ { pda: "...", bump: 255 }
+→ { requestId: "uuid", status: "pending" }
+```
 
-odyssey_derive_pda({
-  programId: "EBbWcecTarAWDuQVcxfwLedQv8YiCxJVbFzo48o5fkhi", 
-  seeds: ["session", "WALLET_PUBKEY", "SESSION_PUBKEY"]
+Human gets a Telegram notification. They approve via passkey.
+
+**Poll until approved:**
+```
+odyssey_api({
+  method: "GET",
+  endpoint: "/api/session-details/{requestId}"
 })
-→ { pda: "...", bump: 254 }
+→ { status: "approved", sessionPubkey: "...", expiresAt: "...", txSignature: "..." }
 ```
 
 ---
 
-## Odyssey API
+### Step 3: Execute Transfer
 
-**Base URL:** `https://dev.getodyssey.xyz` (devnet)
+Once session is approved on-chain:
 
-Use `web_fetch` or your platform's HTTP tool for all API calls.
-
-### 1. Pairing Flow
-
-**Tell your human:** "Message @odyssey_session_bot on Telegram, type /start, then /pair"
-
-#### Request Pairing
 ```
-POST /api/pairing/request
-Content-Type: application/json
-
-{
-  "code": "XK7M2P",           // 6-char code from human
-  "agentId": "your-agent-id",
-  "agentName": "Your Agent Name"
-}
-→ { "requestId": "uuid", "status": "pending" }
-```
-
-#### Check Pairing Status
-```
-GET /api/pairing/{requestId}
-→ { "status": "approved", "walletPubkey": "..." }
-   or { "status": "pending" }
-   or { "status": "rejected" }
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/session/transfer",
+  body: {
+    walletPubkey: "Fxzf...",
+    sessionPubkey: "68Rs...",
+    sessionSecretKey: "base64...",   // The secret key from keygen!
+    destination: "JAz8...",
+    amountSol: 0.01
+  }
+})
+→ { success: true, signature: "5JvZ...", explorerUrl: "..." }
 ```
 
 ---
 
-### 2. Session Flow
+## Quick Reference
 
-#### Request Session
-```
-POST /api/request-session
-Content-Type: application/json
+### API Base URL
+- Production: `https://dev.getodyssey.xyz`
+- Local: `http://localhost:3001`
 
-{
-  "agentId": "your-agent-id",
-  "agentName": "Your Agent",
-  "walletPubkey": "...",       // from approved pairing
-  "sessionPubkey": "...",      // your generated session pubkey
-  "durationSeconds": 3600,     // requested duration
-  "signature": "...",          // session proof signature (base64)
-  "timestamp": 1707750000000   // same timestamp used in proof
-}
-→ { "requestId": "uuid", "status": "pending" }
-```
-
-#### Check Session Status
-```
-GET /api/session-details/{requestId}
-→ { "status": "approved", "sessionPubkey": "...", "expiresAt": "...", "txSignature": "..." }
-   or { "status": "pending" }
-   or { "status": "rejected" }
-```
-
----
-
-### 3. Execute Transactions
-
-Once session is approved on-chain, execute via Lazorkit program.
-
-**Key Addresses:**
+### Key Addresses (Devnet)
 | Name | Address |
 |------|---------|
 | Lazorkit Program | `EBbWcecTarAWDuQVcxfwLedQv8YiCxJVbFzo48o5fkhi` |
 | Vault PDA | `seeds: ["vault", walletPubkey]` |
 | Session PDA | `seeds: ["session", walletPubkey, sessionPubkey]` |
 
+### Session Proof Format
+```
+{walletPubkey}:{sessionPubkey}:{timestamp}
+```
+**Use COLONS (`:`)**, not pipes!
+
 ---
 
-## Quick Start Flow
+## Example: Full Session Request
 
-1. **Human setup:** Tell them to message `@odyssey_session_bot` on Telegram
-2. **Get pairing code:** Human runs `/pair`, gives you 6-char code
-3. **Request pairing:** `POST /api/pairing/request` with code
-4. **Poll pairing:** `GET /api/pairing/{requestId}` until approved
-5. **Generate keypair:** `odyssey_keygen()` — save both keys!
-6. **Build proof:** `odyssey_sign({ message: "wallet|session|timestamp", secretKey })`
-7. **Request session:** `POST /api/request-session` with proof
-8. **Poll session:** `GET /api/session-details/{requestId}` until approved
-9. **Execute:** Build and submit Lazorkit transactions with session key
+```javascript
+// 1. Generate keypair
+const { publicKey, secretKey } = odyssey_keygen();
+
+// 2. Get timestamp
+const { timestamp } = odyssey_timestamp();
+
+// 3. Build and sign proof (COLONS!)
+const message = `${walletPubkey}:${publicKey}:${timestamp}`;
+const { signature } = odyssey_sign({ message, secretKey });
+
+// 4. Request session
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/request-session",
+  body: {
+    agentId: "my-agent",
+    agentName: "My Agent",
+    walletPubkey,
+    sessionPubkey: publicKey,
+    durationSeconds: 600,
+    signature,
+    timestamp
+  }
+});
+
+// 5. After human approves, transfer
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/session/transfer",
+  body: {
+    walletPubkey,
+    sessionPubkey: publicKey,
+    sessionSecretKey: secretKey,
+    destination: "...",
+    amountSol: 0.01
+  }
+});
+```
 
 ---
 

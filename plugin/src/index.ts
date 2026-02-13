@@ -39,7 +39,7 @@ export function register(api: any) {
   api.registerTool(
     {
       name: "odyssey_sign",
-      description: "Sign a message with Ed25519 secret key. For session proofs use format: 'walletPubkey|sessionPubkey|timestamp'",
+      description: "Sign a message with Ed25519 secret key. For session proofs use format: 'walletPubkey:sessionPubkey:timestamp' (colons, not pipes)",
       parameters: {
         type: "object",
         properties: {
@@ -113,6 +113,63 @@ export function register(api: any) {
             text: JSON.stringify({ timestamp: Date.now() }),
           }],
         };
+      },
+    },
+    { optional: true }
+  );
+
+  // Odyssey API helper (POST requests)
+  api.registerTool(
+    {
+      name: "odyssey_api",
+      description: `Make requests to the Odyssey API (localhost:3001 or ODYSSEY_API_URL).
+      
+Endpoints:
+- POST /api/pairing/request — body: {code, agentId, agentName}
+- GET /api/pairing/{requestId} — check pairing status
+- POST /api/request-session — body: {agentId, agentName, walletPubkey, sessionPubkey, durationSeconds, signature, timestamp}
+- GET /api/session-details/{requestId} — check session status
+- POST /api/session/transfer — body: {walletPubkey, sessionPubkey, sessionSecretKey, destination, amountSol}`,
+      parameters: {
+        type: "object",
+        properties: {
+          method: { type: "string", description: "HTTP method (GET or POST)" },
+          endpoint: { type: "string", description: "API endpoint path" },
+          body: { type: "object", description: "Request body for POST" },
+        },
+        required: ["endpoint"],
+      },
+      async execute(_id: string, params: { method?: string; endpoint: string; body?: any }) {
+        const baseUrl = process.env.ODYSSEY_API_URL || "http://localhost:3001";
+        const method = (params.method || "GET").toUpperCase();
+        const url = baseUrl + params.endpoint;
+        
+        try {
+          const options: RequestInit = {
+            method,
+            headers: { "Content-Type": "application/json" },
+          };
+          if (method === "POST" && params.body) {
+            options.body = JSON.stringify(params.body);
+          }
+          
+          const response = await fetch(url, options);
+          const data = await response.json();
+          
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({ status: response.status, data }),
+            }],
+          };
+        } catch (error: any) {
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({ error: error.message }),
+            }],
+          };
+        }
       },
     },
     { optional: true }
