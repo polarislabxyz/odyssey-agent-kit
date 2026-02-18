@@ -44,10 +44,12 @@ odyssey_api({
   method: "GET",
   endpoint: "/api/pairing/{requestId}"
 })
-→ { status: "approved", walletPubkey: "Fxzf..." }
+→ { status: "approved", walletPubkey: "Fxzf...", authSecret: "abc123..." }
 ```
 
-Save the `walletPubkey` — you'll need it for sessions.
+**⚠️ SAVE BOTH VALUES:**
+- `walletPubkey` — the wallet you're paired with
+- `authSecret` — proof of pairing (required for session requests)
 
 ---
 
@@ -85,11 +87,26 @@ odyssey_api({
     sessionPubkey: "68Rs...",
     durationSeconds: 600,        // 10 minutes
     signature: "base64...",
-    timestamp: 1707750000000
+    timestamp: 1707750000000,
+    authSecret: "abc123...",     // From authorization step!
+    // V3 Spending Limits:
+    limits: [{
+      mint: "native",            // "native" for SOL, or token mint pubkey
+      amount: 0.1,               // Human-readable amount
+      decimals: 9,               // 9 for SOL, 6 for USDC
+      symbol: "SOL"              // Display label (optional)
+    }]
   }
 })
 → { requestId: "uuid", status: "pending" }
 ```
+
+**Spending Limits (V3):**
+- `limits`: Array with one spending limit (V3 supports single mint per session)
+- `mint`: `"native"` for SOL, or SPL token mint pubkey
+- `amount`: Human-readable amount (e.g., `0.1` for 0.1 SOL)
+- `decimals`: Token decimals (9 for SOL, 6 for USDC)
+- Enforced on-chain: cumulative spending tracked, tx rejected if over limit
 
 Human gets a Telegram notification. They approve via passkey.
 
@@ -108,6 +125,7 @@ odyssey_api({
 
 Once session is approved on-chain:
 
+**Native SOL:**
 ```
 odyssey_api({
   method: "POST",
@@ -123,12 +141,54 @@ odyssey_api({
 → { success: true, signature: "5JvZ...", explorerUrl: "..." }
 ```
 
+**SPL Tokens (USDC, etc):**
+```
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/session/transfer-token",
+  body: {
+    walletPubkey: "Fxzf...",
+    sessionPubkey: "68Rs...",
+    sessionSecretKey: "base64...",
+    destination: "JAz8...",
+    mint: "C329u8nMqgraHCRyYLtXSF6a8A6mWFH1Nb2kFWnbmPE1",  // Token mint
+    amount: 100000000   // BASE UNITS (100 USDC = 100 * 10^6)
+  }
+})
+→ { success: true, signature: "...", explorerUrl: "..." }
+```
+
+**Generic (any transaction):**
+```
+odyssey_api({
+  method: "POST",
+  endpoint: "/api/session/sign-and-send",
+  body: {
+    transaction: "base64-serialized-tx",  // You build the tx
+    sessionPubkey: "68Rs...",
+    sessionSecretKey: "base64..."
+  }
+})
+→ { success: true, signature: "...", explorerUrl: "..." }
+```
+
 ---
 
 ## Quick Reference
 
+### API Endpoints
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /api/pairing/request` | Start pairing |
+| `GET /api/pairing/{id}` | Check pairing status |
+| `POST /api/request-session` | Request spending session |
+| `GET /api/session-details/{id}` | Check session status |
+| `POST /api/session/transfer` | Transfer SOL |
+| `POST /api/session/transfer-token` | Transfer SPL tokens |
+| `POST /api/session/sign-and-send` | Generic tx (you build it) |
+
 ### API Base URL
-- Production: `https://dev.getodyssey.xyz`
+- Production: `https://app.getodyssey.xyz`
 - Local: `http://localhost:3001`
 
 ### Key Addresses (Devnet)
@@ -159,7 +219,7 @@ const { timestamp } = odyssey_timestamp();
 const message = `${walletPubkey}:${publicKey}:${timestamp}`;
 const { signature } = odyssey_sign({ message, secretKey });
 
-// 4. Request session
+// 4. Request session (with V3 spending limits)
 odyssey_api({
   method: "POST",
   endpoint: "/api/request-session",
@@ -170,7 +230,12 @@ odyssey_api({
     sessionPubkey: publicKey,
     durationSeconds: 600,
     signature,
-    timestamp
+    timestamp,
+    limits: [{
+      mint: "native",
+      amount: 0.05,           // 0.05 SOL max
+      decimals: 9
+    }]
   }
 });
 
@@ -190,10 +255,48 @@ odyssey_api({
 
 ---
 
+## SPL Token Amounts
+
+**IMPORTANT:** The `/api/session/transfer-token` endpoint expects `amount` in **BASE UNITS** (smallest denomination).
+
+| Token | Decimals | 1 Token = Base Units |
+|-------|----------|----------------------|
+| SOL | 9 | 1,000,000,000 |
+| USDC | 6 | 1,000,000 |
+
+**Examples:**
+- 100 USDC → `amount: 100000000` (100 × 10^6)
+- 0.5 SOL → `amount: 500000000` (0.5 × 10^9)
+
+---
+
 ## Security Notes
 
 - **Never share session secretKey**
 - Sessions auto-expire after approved duration
-- Each session is bound to one wallet
-- Human must approve every new session
+- Each session is bound to one wallet + one token mint
+- Human must approve every new session (sees mint + maxAmount)
+- **Spending limits enforced on-chain** — program tracks cumulative spend
 - Transactions verified on-chain via session PDA
+
+---
+
+## V3 Spending Limits
+
+Each session has ONE spending limit (single mint per session).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `mint` | string | `"native"` for SOL, or SPL token mint pubkey |
+| `amount` | number | Human-readable amount (e.g., 0.5) |
+| `decimals` | number | Token decimals (9 for SOL, 6 for USDC) |
+| `symbol` | string? | Display label (optional) |
+
+**Examples:**
+```javascript
+// 0.1 SOL max
+limits: [{ mint: "native", amount: 0.1, decimals: 9, symbol: "SOL" }]
+
+// 100 USDC max
+limits: [{ mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", amount: 100, decimals: 6, symbol: "USDC" }]
+```

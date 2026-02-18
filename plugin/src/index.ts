@@ -126,10 +126,30 @@ export function register(api: any) {
       
 Endpoints:
 - POST /api/pairing/request — body: {code, agentId, agentName}
-- GET /api/pairing/{requestId} — check pairing status
-- POST /api/request-session — body: {agentId, agentName, walletPubkey, sessionPubkey, durationSeconds, signature, timestamp}
+- GET /api/pairing/{requestId} — check status, returns {walletPubkey, authSecret} when approved
+- POST /api/request-session — body: {agentId, agentName, walletPubkey, sessionPubkey, durationSeconds, signature, timestamp, authSecret, limits}
 - GET /api/session-details/{requestId} — check session status
-- POST /api/session/transfer — body: {walletPubkey, sessionPubkey, sessionSecretKey, destination, amountSol}`,
+- POST /api/session/transfer — body: {walletPubkey, sessionPubkey, sessionSecretKey, destination, amountSol}
+- POST /api/session/transfer-token — body: {walletPubkey, sessionPubkey, sessionSecretKey, destination, mint, amount}
+- POST /api/session/sign-and-send — body: {transaction (base64), sessionSecretKey, sessionPubkey} — GENERIC: agent builds tx, API signs & sends
+
+Pairing Security:
+- authSecret is returned when pairing is approved (one-time retrieval)
+- SAVE IT! Required for all session requests
+- Proves you are the agent that was paired
+
+V3 Spending Limits:
+limits: [{ mint: "native"|pubkey, amount: number, decimals: number, symbol?: string }]
+Example: limits: [{ mint: "native", amount: 0.1, decimals: 9, symbol: "SOL" }]
+
+Token Transfers:
+- mint: SPL token mint address (e.g. C329u8nMqgraHCRyYLtXSF6a8A6mWFH1Nb2kFWnbmPE1)
+- amount: Amount in BASE UNITS (e.g. 100000000 for 100 USDC with 6 decimals)
+
+Generic Sign & Send:
+- Build any transaction using @solana/web3.js
+- Serialize to base64
+- API adds payer + session signatures and submits`,
       parameters: {
         type: "object",
         properties: {
